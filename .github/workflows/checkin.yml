@@ -185,6 +185,7 @@ jobs:
       - name: Run check-in
         env:
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          CLOAKBROWSER_LICENSE_KEY: ${{ secrets.CLOAKBROWSER_LICENSE_KEY }}
           AI_KEY: ${{ secrets.AI_KEY }}
           CAPTCHA_API_URL: ${{ secrets.CAPTCHA_API_URL }}
           BARK_KEY: ${{ secrets.BARK_KEY }}
