@@ -1184,13 +1184,11 @@ def process_site(site_config: dict, proxy_config: dict | str | None = None, use_
         "timezone": "Asia/Shanghai",
         "humanize": True,
         "human_preset": "careful",
-        "viewport": {"width": 1920, "height": 1080},
         "args": [
             "--disable-features=TrustedTypes",
             f"--fingerprint=checkin_{name}",
             "--fingerprint-noise=false",
             "--disable-blink-features=AutomationControlled",
-            "--window-size=1920,1080",
             "--start-maximized",
         ] + extra_args,
     }
