@@ -8,7 +8,9 @@ on:
 jobs:
   check-in:
     runs-on: ubuntu-latest
-    
+    permissions:
+      actions: write
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -192,3 +194,26 @@ jobs:
           BARK_URL: ${{ secrets.BARK_URL }}
         run: |
           xvfb-run python checkin.py
+
+      # 仅删除超过 7 天的运行日志，保留运行记录本身
+      - name: Delete workflow logs older than 7 days
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          echo "正在删除 $cutoff 之前创建的工作流日志..."
+          runs=$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/runs?created=<${cutoff}&per_page=100" \
+            --jq '.workflow_runs[].id')
+          if [ -z "$runs" ]; then
+            echo "没有超过 7 天的运行记录"
+            exit 0
+          fi
+          deleted=0
+          for id in $runs; do
+            if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/logs" 2>/dev/null; then
+              deleted=$((deleted + 1))
+            fi
+          done
+          echo "已提交删除 $deleted 个运行日志"
