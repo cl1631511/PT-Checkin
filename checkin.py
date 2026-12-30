@@ -225,8 +225,10 @@ def build_cloak_proxy_config(proxy_url: str) -> dict | str | None:
 # "PySocks doesn't support IPv6"，代理明明能用却被判失败）；② 不嫌弃云机房出口 IP。
 # api.ipify.org 看着两条都行，实际第②条不过 —— 它会把机房出口的 TLS 直接重置
 # （本机 curl 也复现出同一个 "Connection was reset"），2026-10-31 因此连坏四轮，
-# 把「探针插不通」报成「代理服务端坏了」。checkip.amazonaws.com 两条都过。
-SOCKS_PROBE_URL = "https://checkip.amazonaws.com"
+# 把「探针插不通」报成「代理服务端坏了」。
+# 国内 NAS 优先 ip.3322.net（仅 A 记录、国内 0.1s），海外出口兜底 checkip.amazonaws.com。
+SOCKS_PROBE_URLS = ["https://ip.3322.net", "https://checkip.amazonaws.com"]
+SOCKS_PROBE_URL = SOCKS_PROBE_URLS[0]  # 兼容旧引用
 
 # HTTP 代理那条走 requests，不受 PySocks 的 IPv6 限制，所以老地址照用
 HTTP_PROBE_URL = "https://www.cloudflare.com"
@@ -299,41 +301,46 @@ def socks5_handshake(host, port, username=None, password=None, timeout: int = 10
 
 
 def _socks_probe(parsed, timeout: int, retries: int):
-    """隔着代理够一下探测站点 —— 问的是「出口到不到得了外面」，不是「代理活着没」。"""
+    """隔着代理够一下探测站点 —— 问的是「出口到不到得了外面」，不是「代理活着没」。
+
+    国内外双站点兜底：任一站点回 200-399 即算出口可达，避免把单一站点的波动
+    当成代理故障。PySocks 的 set_default_proxy 自己会编码账密，传 str 即可。
+    """
     import socks
 
+    last_error = ""
     for attempt in range(retries):
-        try:
-            if parsed.username and parsed.password:
-                socks.set_default_proxy(socks.SOCKS5, parsed.hostname, parsed.port,
-                                        username=parsed.username.encode(),
-                                        password=parsed.password.encode())
-            else:
-                socks.set_default_proxy(socks.SOCKS5, parsed.hostname, parsed.port)
-            original_socket = socket.socket
-            socket.socket = socks.socksocket
+        for url in SOCKS_PROBE_URLS:
             try:
-                import urllib.request
-                req = urllib.request.Request(SOCKS_PROBE_URL,
-                                             headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    status = resp.getcode()
-                    if 200 <= status < 400:
-                        # 正文就是出口 IP 本身，公开日志里不能出现，只报状态码
-                        return True, f"状态码 {status}"
-                    return False, f"状态码异常: {status}"
-            finally:
-                socket.socket = original_socket
-        except ImportError:
-            return False, "sock 模块未安装，请安装: pip install PySocks"
-        except Exception as e:
-            error_msg = _hide(str(e))
-            if attempt < retries - 1:
+                if parsed.username and parsed.password:
+                    socks.set_default_proxy(socks.SOCKS5, parsed.hostname, parsed.port,
+                                            username=parsed.username,
+                                            password=parsed.password)
+                else:
+                    socks.set_default_proxy(socks.SOCKS5, parsed.hostname, parsed.port)
+                original_socket = socket.socket
+                socket.socket = socks.socksocket
+                try:
+                    import urllib.request
+                    req = urllib.request.Request(url,
+                                                 headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        status = resp.getcode()
+                        if 200 <= status < 400:
+                            # 正文就是出口 IP 本身，公开日志里不能出现，只报状态码和站点
+                            return True, f"{url} 状态码 {status}"
+                        last_error = f"{url} 状态码异常: {status}"
+                finally:
+                    socket.socket = original_socket
+            except ImportError:
+                return False, "sock 模块未安装，请安装: pip install PySocks"
+            except Exception as e:
+                error_msg = _hide(str(e))
+                last_error = f"{url}: {error_msg}"
                 print(f"    [*] 探测站点没回话，重试 ({attempt + 1}/{retries}): {error_msg}")
-                time.sleep(2)
-                continue
-            return False, error_msg
-    return False, f"重试 {retries} 次后仍然失败"
+        if attempt < retries - 1:
+            time.sleep(2)
+    return False, last_error or f"重试 {retries} 次后仍然失败"
 
 
 def _tcp_open(host, port, timeout: int = 10) -> bool:

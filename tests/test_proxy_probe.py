@@ -253,13 +253,13 @@ class _FakeResp:
         return False
 
 
-_probe = {"urls": []}
+_probe = {"urls": [], "calls": []}
 _real_urlopen = _ur.urlopen
 _ur.urlopen = lambda req, timeout=None: (_probe["urls"].append(req.full_url), _FakeResp())[1]
 socks_stub = types.ModuleType("socks")
 socks_stub.SOCKS5 = 5
 socks_stub.socksocket = type("_SocksSock", (), {})
-socks_stub.set_default_proxy = lambda *a, **k: None
+socks_stub.set_default_proxy = lambda *a, **k: _probe["calls"].append(k)
 sys.modules["socks"] = socks_stub
 try:
     res, msg = checkin._socks_probe(
@@ -270,6 +270,24 @@ try:
     ok(_probe["urls"] and "cloudflare.com" not in _probe["urls"][0],
        "不探测带 AAAA 的 www.cloudflare.com（PySocks 不支持 IPv6 会假失败）")
     ok("203.0.113.9" not in msg, f"探测正文就是出口 IP，不进日志（{msg}）")
+    ok(_probe["calls"] and isinstance(_probe["calls"][0].get("username"), str)
+       and isinstance(_probe["calls"][0].get("password"), str),
+       "set_default_proxy 的账密传 str，不传 bytes（PySocks 自己编码）")
+finally:
+    _ur.urlopen = _real_urlopen
+
+# ⑥b 双站点兜底：第一个站点失败时自动落到第二个
+_probe["urls"] = []
+_ur.urlopen = lambda req, timeout=None: (
+    _probe["urls"].append(req.full_url),
+    (_FakeResp() if req.full_url == checkin.SOCKS_PROBE_URLS[1]
+     else (_ for _ in ()).throw(OSError("第一个站点超时")))
+)[1]
+try:
+    res, msg = checkin._socks_probe(
+        urllib.parse.urlparse("socks5://u:p@proxy.example:1080"), timeout=5, retries=1)
+    ok(res is True and _probe["urls"] == checkin.SOCKS_PROBE_URLS,
+       f"首个探测站失败时按序落到备用站（{_probe['urls']}）")
 finally:
     _ur.urlopen = _real_urlopen
 
