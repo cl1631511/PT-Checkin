@@ -11,10 +11,10 @@ jobs:
     
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.10'
 
@@ -26,7 +26,7 @@ jobs:
 
       # 关键：缓存浏览器内核（约200MB），避免每次都下载
       - name: Cache CloakBrowser kernel
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: cloak-cache
         with:
           path: ~/.cache/ms-playwright
