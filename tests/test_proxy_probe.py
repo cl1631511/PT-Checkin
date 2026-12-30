@@ -276,18 +276,16 @@ try:
 finally:
     _ur.urlopen = _real_urlopen
 
-# ⑥b 双站点兜底：第一个站点失败时自动落到第二个
+# ⑥b 只用国内单一探测站：失败重试也只打同一个地址，不外溢到海外站
 _probe["urls"] = []
 _ur.urlopen = lambda req, timeout=None: (
     _probe["urls"].append(req.full_url),
-    (_FakeResp() if req.full_url == checkin.SOCKS_PROBE_URLS[1]
-     else (_ for _ in ()).throw(OSError("第一个站点超时")))
-)[1]
+    (_ for _ in ()).throw(OSError("探测站超时")))[1]
 try:
     res, msg = checkin._socks_probe(
-        urllib.parse.urlparse("socks5://u:p@proxy.example:1080"), timeout=5, retries=1)
-    ok(res is True and _probe["urls"] == checkin.SOCKS_PROBE_URLS,
-       f"首个探测站失败时按序落到备用站（{_probe['urls']}）")
+        urllib.parse.urlparse("socks5://u:p@proxy.example:1080"), timeout=5, retries=2)
+    ok(res is False and _probe["urls"] == [checkin.SOCKS_PROBE_URL] * 2,
+       f"只用国内单一探测站重试，不访问其他域名（{_probe['urls']}）")
 finally:
     _ur.urlopen = _real_urlopen
 
